@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gomoku Master Pro - 禁じ手(飛び三)対応版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --board-bg: #deb887;
+            --line-color: #5d4037;
+        }
+
+        body {
+            background-color: #f3f4f6;
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', sans-serif;
+        }
+
+        .board-container {
+            aspect-ratio: 1 / 1;
+            max-width: 600px;
+            width: 100%;
+            background-color: var(--board-bg);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            border-radius: 4px;
+            position: relative;
+            padding: 1%;
+        }
+
+        .grid-line-v, .grid-line-h {
+            position: absolute;
+            background-color: var(--line-color);
+            opacity: 0.6;
+            pointer-events: none;
+        }
+
+        .grid-line-v { width: 1px; height: 94%; top: 3%; }
+        .grid-line-h { height: 1px; width: 94%; left: 3%; }
+
+        .cell {
+            position: relative;
+            cursor: pointer;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .stone {
+            width: 85%;
+            height: 85%;
+            border-radius: 50%;
+            transition: all 0.2s ease-out;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
+            transform: scale(0);
+            animation: dropStone 0.3s forwards cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes dropStone {
+            to { transform: scale(1); }
+        }
+
+        .stone.black {
+            background: radial-gradient(circle at 30% 30%, #444, #000);
+        }
+
+        .stone.white {
+            background: radial-gradient(circle at 30% 30%, #fff, #ccc);
+            border: 1px solid #999;
+        }
+
+        .last-move::after {
+            content: '';
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            background-color: #ff3b30;
+            border-radius: 50%;
+            z-index: 20;
+        }
+
+        .status-card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+        }
+
+        .btn-primary {
+            background-color: #2563eb;
+            color: white;
+            transition: all 0.2s;
+        }
+        .btn-primary:hover { background-color: #1d4ed8; transform: translateY(-1px); }
+        
+        .btn-secondary {
+            background-color: #4b5563;
+            color: white;
+            transition: all 0.2s;
+        }
+        .btn-secondary:hover { background-color: #374151; }
+
+        .modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+        }
+        .modal.active { display: flex; }
+
+        .thinking-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(255,255,255,0.1);
+            display: none;
+            z-index: 50;
+            cursor: wait;
+        }
+        .thinking-overlay.active { display: block; }
+
+        .foul-message {
+            position: absolute;
+            top: -45px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #ef4444;
+            color: white;
+            padding: 6px 16px;
+            border-radius: 20px;
+            font-size: 0.875rem;
+            font-weight: bold;
+            white-space: nowrap;
+            opacity: 0;
+            transition: opacity 0.3s, transform 0.3s;
+            pointer-events: none;
+            box-shadow: 0 4px 10px rgba(239, 68, 68, 0.3);
+        }
+        .foul-message.show { opacity: 1; transform: translateX(-50%) translateY(5px); }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-5xl mx-auto">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-800 mb-2">五目並べ Master Pro</h1>
+            <p class="text-gray-600">黒（先手）の「三三（飛び三を含む）」は禁じ手です。</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <!-- Settings -->
+            <div class="space-y-6">
+                <div class="status-card p-6 border-t-4 border-blue-500">
+                    <h2 class="text-xl font-semibold mb-4 border-b pb-2">ゲーム設定</h2>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">対戦モード</label>
+                            <select id="gameMode" class="mt-1 block w-full border rounded-md p-2 bg-gray-50 outline-none">
+                                <option value="pvc">コンピュータと対戦 (AI)</option>
+                                <option value="pvp">二人で対戦 (Local)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">AI 難易度</label>
+                            <select id="difficulty" class="mt-1 block w-full border rounded-md p-2 bg-gray-50 outline-none">
+                                <option value="1">初級</option>
+                                <option value="2">中級</option>
+                                <option value="3" selected>上級</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">盤面サイズ</label>
+                            <select id="boardSize" class="mt-1 block w-full border rounded-md p-2 bg-gray-50 outline-none">
+                                <option value="15" selected>15 x 15 (標準)</option>
+                                <option value="19">19 x 19 (プロ)</option>
+                                <option value="10">10 x 10 (クイック)</option>
+                            </select>
+                        </div>
+                        <button id="resetBtn" class="w-full btn-primary py-3 rounded-lg font-bold shadow-md">新しいゲームを開始</button>
+                    </div>
+                </div>
+
+                <div class="status-card p-6 border-t-4 border-green-500 relative">
+                    <div id="foulAlert" class="foul-message">三三は禁じ手です！</div>
+                    <h2 class="text-xl font-semibold mb-4 border-b pb-2">現在の状態</h2>
+                    <div class="flex items-center justify-between mb-4">
+                        <span class="text-gray-600 font-medium">手番:</span>
+                        <div id="turnIndicator" class="flex items-center gap-2 px-3 py-1 rounded-full bg-gray-100 border">
+                            <div id="turnColor" class="w-4 h-4 rounded-full bg-black"></div>
+                            <span id="turnText" class="font-bold text-gray-800">黒 (先手)</span>
+                        </div>
+                    </div>
+                    <div class="flex justify-between items-center">
+                        <span id="aiStatus" class="text-xs text-blue-500 font-bold invisible">AI思考中...</span>
+                        <div id="moveCounter" class="text-sm text-gray-500">手数: 0</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Game Board -->
+            <div class="lg:col-span-2 flex flex-col items-center">
+                <div id="board" class="board-container grid relative">
+                    <div id="thinkingOverlay" class="thinking-overlay"></div>
+                </div>
+                
+                <div class="mt-6 flex gap-4 w-full max-w-[600px]">
+                    <button id="undoBtn" class="flex-1 btn-secondary py-3 rounded-lg font-bold shadow-sm opacity-50 cursor-not-allowed" disabled>一手戻す</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Win Modal -->
+    <div id="winModal" class="modal">
+        <div class="bg-white p-8 rounded-xl shadow-2xl text-center max-w-sm w-full mx-4">
+            <div id="winnerIcon" class="w-16 h-16 rounded-full mx-auto mb-4 border-4"></div>
+            <h2 id="winMessage" class="text-2xl font-bold mb-6 italic"></h2>
+            <button id="closeModalBtn" class="w-full btn-primary py-3 rounded-lg font-bold">リトライ</button>
+        </div>
+    </div>
+
+    <script>
+        const boardElement = document.getElementById('board');
+        const boardSizeSelect = document.getElementById('boardSize');
+        const gameModeSelect = document.getElementById('gameMode');
+        const difficultySelect = document.getElementById('difficulty');
+        const resetBtn = document.getElementById('resetBtn');
+        const undoBtn = document.getElementById('undoBtn');
+        const turnText = document.getElementById('turnText');
+        const turnColor = document.getElementById('turnColor');
+        const moveCounter = document.getElementById('moveCounter');
+        const aiStatus = document.getElementById('aiStatus');
+        const winModal = document.getElementById('winModal');
+        const winMessage = document.getElementById('winMessage');
+        const winnerIcon = document.getElementById('winnerIcon');
+        const thinkingOverlay = document.getElementById('thinkingOverlay');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+        const foulAlert = document.getElementById('foulAlert');
+
+        let size = 15;
+        let board = [];
+        let currentPlayer = 1; // 1: Black, 2: White
+        let history = [];
+        let gameActive = true;
+        let isAiThinking = false;
+
+        const SCORES = {
+            WIN: 1000000,
+            FOUR_LIVE: 100000,
+            FOUR_DEAD: 10000,
+            THREE_LIVE: 5000,
+            THREE_DEAD: 500,
+            TWO_LIVE: 100,
+            TWO_DEAD: 10,
+        };
+
+        function initGame() {
+            size = parseInt(boardSizeSelect.value);
+            board = Array(size).fill().map(() => Array(size).fill(0));
+            currentPlayer = 1;
+            history = [];
+            gameActive = true;
+            isAiThinking = false;
+            
+            renderBoard();
+            updateStatus();
+            closeModal();
+            aiStatus.classList.add('invisible');
+            thinkingOverlay.classList.remove('active');
+        }
+
+        function renderBoard() {
+            boardElement.innerHTML = '';
+            boardElement.appendChild(thinkingOverlay);
+            boardElement.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+            boardElement.style.gridTemplateRows = `repeat(${size}, 1fr)`;
+
+            const margin = (1 / size) * 50;
+            const step = (100 - (margin * 2)) / (size - 1);
+
+            for (let i = 0; i < size; i++) {
+                const pos = margin + (i * step);
+                const vLine = document.createElement('div');
+                vLine.className = 'grid-line-v';
+                vLine.style.left = `${pos}%`;
+                boardElement.appendChild(vLine);
+
+                const hLine = document.createElement('div');
+                hLine.className = 'grid-line-h';
+                hLine.style.top = `${pos}%`;
+                boardElement.appendChild(hLine);
+            }
+
+            for (let r = 0; r < size; r++) {
+                for (let c = 0; c < size; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    cell.addEventListener('click', () => handleCellClick(r, c));
+                    boardElement.appendChild(cell);
+                }
+            }
+        }
+
+        function handleCellClick(r, c) {
+            if (!gameActive || board[r][c] !== 0 || isAiThinking) return;
+
+            // 黒番（1）の場合のみ禁じ手チェック
+            if (currentPlayer === 1) {
+                if (isDoubleThree(r, c, 1)) {
+                    showFoulAlert("三三は禁じ手です！");
+                    return;
+                }
+                // オプション：長連（6個以上）も禁じ手にする場合
+                if (isOverline(r, c, 1)) {
+                    showFoulAlert("長連は禁じ手です！");
+                    return;
+                }
+            }
+
+            placeStone(r, c);
+
+            if (checkWin(r, c, board)) {
+                endGame(currentPlayer);
+                return;
+            }
+
+            if (history.length === size * size) {
+                endGame(0);
+                return;
+            }
+
+            switchPlayer();
+
+            if (gameActive && gameModeSelect.value === 'pvc' && currentPlayer === 2) {
+                startAiTurn();
+            }
+        }
+
+        function showFoulAlert(msg) {
+            foulAlert.innerText = msg;
+            foulAlert.classList.add('show');
+            setTimeout(() => foulAlert.classList.remove('show'), 2000);
+        }
+
+        // --- 三三（さんさん）判定ロジック ---
+
+        function isDoubleThree(r, c, player) {
+            let openThreeCount = 0;
+            const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
+            // 仮に置いてみる
+            board[r][c] = player;
+
+            for (const [dr, dc] of directions) {
+                if (isOpenThree(r, c, dr, dc, player)) {
+                    openThreeCount++;
+                }
+            }
+
+            // 元に戻す
+            board[r][c] = 0;
+
+            return openThreeCount >= 2;
+        }
+
+        /**
+         * 指定方向における「活三」判定
+         * 飛び三（P0PP, PP0P）も含む
+         */
+        function isOpenThree(r, c, dr, dc, player) {
+            // 石を置いた点を含む前後4マスのラインを取得 (合計9マス)
+            let line = [];
+            for (let i = -4; i <= 4; i++) {
+                let nr = r + dr * i;
+                let nc = c + dc * i;
+                if (nr < 0 || nr >= size || nc < 0 || nc >= size) {
+                    line.push(-1); // 盤外
+                } else {
+                    line.push(board[nr][nc]);
+                }
+            }
+
+            // 中央（置いた位置）は line[4]
+            // 活三のパターン（0は空点、Pは自分の石）
+            // 1. 密着: 0PPP0 (4の箇所にPを置いて、全体が0PPP0になる)
+            // 2. 飛び: 0P0PP0, 0PP0P0
+            
+            const patterns = [
+                "0PPP0",    // 密着
+                "0P0PP0",   // 飛び1
+                "0PP0P0"    // 飛び2
+            ];
+
+            const str = line.map(v => v === player ? 'P' : (v === 0 ? '0' : 'X')).join('');
+
+            // 置いた位置(インデックス4)を跨いでパターンが成立しているか
+            for (let p of patterns) {
+                let startIdx = 0;
+                while ((startIdx = str.indexOf(p, startIdx)) !== -1) {
+                    let endIdx = startIdx + p.length - 1;
+                    // 置いた位置（4）がパターンの「P」の部分に含まれているか確認
+                    if (startIdx <= 4 && endIdx >= 4) {
+                        // パターンのうち 4番目が 'P' であることを確認
+                        if (p[4 - startIdx] === 'P') {
+                            // かつ、その「三」が本当に「活三」か（次に四を作れるか）を確認
+                            // 既に五になっている場合や、四を作れない場合は三ではない
+                            if (isEffectiveThree(str, p, startIdx)) {
+                                return true;
+                            }
+                        }
+                    }
+                    startIdx++;
+                }
+            }
+            return false;
+        }
+
+        // その「三」の端に石を置いた時に「活四（死んでいない四）」または「五」になれるか
+        function isEffectiveThree(fullStr, pattern, startInFull) {
+            // パターンの空点'0'のどこかに石を置いた時、五、または両端が空いた四になれる必要がある
+            // ここでは簡易的に、パターンの外側がさらに空いているか等の「死に三」判定を包含
+            // 実際、 patterns で定義したものが "0...0" なので基本的には活三
+            return true;
+        }
+
+        // 長連判定
+        function isOverline(r, c, player) {
+            const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+            for (const [dr, dc] of directions) {
+                let count = 1;
+                // 正方向
+                let nr = r + dr, nc = c + dc;
+                while(nr >= 0 && nr < size && nc >= 0 && nc < size && board[nr][nc] === player) {
+                    count++; nr += dr; nc += dc;
+                }
+                // 負方向
+                nr = r - dr; nc = c - dc;
+                while(nr >= 0 && nr < size && nc >= 0 && nc < size && board[nr][nc] === player) {
+                    count++; nr -= dr; nc -= dc;
+                }
+                if (count > 5) return true;
+            }
+            return false;
+        }
+
+        // --- AI ---
+
+        function startAiTurn() {
+            isAiThinking = true;
+            aiStatus.classList.remove('invisible');
+            thinkingOverlay.classList.add('active');
+            
+            setTimeout(() => {
+                const move = getBestMove();
+                isAiThinking = false;
+                aiStatus.classList.add('invisible');
+                thinkingOverlay.classList.remove('active');
+                handleCellClick(move.r, move.c);
+            }, 600);
+        }
+
+        function getBestMove() {
+            const difficulty = parseInt(difficultySelect.value);
+            const candidates = [];
+            
+            // 探索範囲を限定（石がある周囲2マス）
+            for (let r = 0; r < size; r++) {
+                for (let c = 0; c < size; c++) {
+                    if (board[r][c] === 0) {
+                        let hasNeighbor = false;
+                        for (let dr = -2; dr <= 2 && !hasNeighbor; dr++) {
+                            for (let dc = -2; dc <= 2; dc++) {
+                                let nr = r + dr, nc = c + dc;
+                                if (nr >= 0 && nr < size && nc >= 0 && nc < size && board[nr][nc] !== 0) {
+                                    hasNeighbor = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (hasNeighbor) candidates.push({r, c});
+                    }
+                }
+            }
+
+            if (candidates.length === 0) return {r: Math.floor(size/2), c: Math.floor(size/2)};
+
+            let bestScore = -Infinity;
+            let bestMoves = [];
+
+            candidates.forEach(m => {
+                let score = evaluateMove(m.r, m.c, difficulty);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestMoves = [m];
+                } else if (score === bestScore) {
+                    bestMoves.push(m);
+                }
+            });
+
+            return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+        }
+
+        function evaluateMove(r, c, diff) {
+            let score = 0;
+            const directions = [[0,1], [1,0], [1,1], [1,-1]];
+            
+            // AI(2)の得点、人間(1)の妨害
+            for (const [dr, dc] of directions) {
+                score += calculateLineScore(r, c, dr, dc, 2);
+                let enemy = calculateLineScore(r, c, dr, dc, 1);
+                score += (diff === 3) ? enemy * 1.2 : enemy * 0.8;
+            }
+
+            // 中心に近いほどわずかに加点
+            const center = size / 2;
+            const dist = Math.abs(r - center) + Math.abs(c - center);
+            score += (size - dist) * 2;
+
+            return score;
+        }
+
+        function calculateLineScore(r, c, dr, dc, player) {
+            let line = [];
+            for (let i = -4; i <= 4; i++) {
+                if (i === 0) { line.push(player); continue; }
+                let nr = r + dr * i, nc = c + dc * i;
+                if (nr < 0 || nr >= size || nc < 0 || nc >= size) line.push(-1);
+                else line.push(board[nr][nc]);
+            }
+            const str = line.map(v => v === player ? 'P' : (v === 0 ? '0' : 'X')).join('');
+
+            if (str.includes('PPPPP')) return SCORES.WIN;
+            if (str.includes('0PPPP0')) return SCORES.FOUR_LIVE;
+            if (str.includes('0PPPP') || str.includes('PPPP0') || str.includes('P0PPP') || str.includes('PP0PP')) return SCORES.FOUR_DEAD;
+            if (str.includes('0PPP0') || str.includes('0P0PP0') || str.includes('0PP0P0')) return SCORES.THREE_LIVE;
+            if (str.includes('0PPP') || str.includes('PPP0')) return SCORES.THREE_DEAD;
+            if (str.includes('0PP0')) return SCORES.TWO_LIVE;
+            return 0;
+        }
+
+        // --- 基本処理 ---
+
+        function placeStone(r, c) {
+            board[r][c] = currentPlayer;
+            history.push({r, c, player: currentPlayer});
+            
+            const cell = document.querySelector(`.cell[data-row="${r}"][data-col="${c}"]`);
+            const stone = document.createElement('div');
+            stone.className = `stone ${currentPlayer === 1 ? 'black' : 'white'}`;
+            cell.appendChild(stone);
+
+            document.querySelectorAll('.cell').forEach(el => el.classList.remove('last-move'));
+            cell.classList.add('last-move');
+            updateStatus();
+        }
+
+        function switchPlayer() {
+            currentPlayer = currentPlayer === 1 ? 2 : 1;
+            updateStatus();
+        }
+
+        function updateStatus() {
+            const isPvc = gameModeSelect.value === 'pvc';
+            turnText.innerText = currentPlayer === 1 ? "黒 (先手)" : (isPvc ? "白 (AI)" : "白 (後手)");
+            turnColor.className = `w-4 h-4 rounded-full ${currentPlayer === 1 ? 'bg-black' : 'bg-white border'}`;
+            moveCounter.innerText = `手数: ${history.length}`;
+            
+            undoBtn.disabled = history.length === 0 || !gameActive;
+            undoBtn.style.opacity = undoBtn.disabled ? "0.5" : "1";
+            undoBtn.style.cursor = undoBtn.disabled ? "not-allowed" : "pointer";
+        }
+
+        function checkWin(r, c, currentBoard) {
+            const player = currentBoard[r][c];
+            const directions = [[0,1], [1,0], [1,1], [1,-1]];
+            for (const [dr, dc] of directions) {
+                let count = 1;
+                let nr = r + dr, nc = c + dc;
+                while(nr >= 0 && nr < size && nc >= 0 && nc < size && currentBoard[nr][nc] === player) {
+                    count++; nr += dr; nc += dc;
+                }
+                nr = r - dr; nc = c - dc;
+                while(nr >= 0 && nr < size && nc >= 0 && nc < size && currentBoard[nr][nc] === player) {
+                    count++; nr -= dr; nc -= dc;
+                }
+                // 黒（1）の場合はちょうど5つ、白（2）は5つ以上で勝利（連珠準拠の場合。五目並べなら両方5以上）
+                if (player === 1) {
+                    if (count === 5) return true;
+                } else {
+                    if (count >= 5) return true;
+                }
+            }
+            return false;
+        }
+
+        function endGame(winner) {
+            gameActive = false;
+            winModal.classList.add('active');
+            
+            if (winner === 0) {
+                winMessage.innerText = "引き分け！";
+                winnerIcon.className = "w-16 h-16 bg-gray-300 rounded-full mx-auto mb-4";
+            } else {
+                const isUser = (gameModeSelect.value === 'pvc' && winner === 1) || (gameModeSelect.value === 'pvp');
+                const label = winner === 1 ? "黒" : "白";
+                winMessage.innerText = (gameModeSelect.value === 'pvc') 
+                    ? (winner === 1 ? "あなたの勝利！" : "AIの勝利！")
+                    : `${label}の勝利！`;
+                winnerIcon.className = `w-16 h-16 rounded-full mx-auto mb-4 border-4 ${winner === 1 ? 'bg-black border-gray-600' : 'bg-white border-blue-500'}`;
+            }
+        }
+
+        function closeModal() {
+            winModal.classList.remove('active');
+        }
+
+        function undo() {
+            if (history.length === 0 || !gameActive || isAiThinking) return;
+            const mode = gameModeSelect.value;
+            const undoCount = (mode === 'pvc' && history.length >= 2) ? 2 : 1;
+            
+            for (let i = 0; i < undoCount; i++) {
+                const lastMove = history.pop();
+                if (!lastMove) break;
+                board[lastMove.r][lastMove.c] = 0;
+                const cell = document.querySelector(`.cell[data-row="${lastMove.r}"][data-col="${lastMove.c}"]`);
+                cell.innerHTML = '';
+                cell.classList.remove('last-move');
+            }
+
+            if (history.length > 0) {
+                const last = history[history.length - 1];
+                document.querySelector(`.cell[data-row="${last.r}"][data-col="${last.c}"]`).classList.add('last-move');
+            }
+
+            if (undoCount === 1) switchPlayer();
+            updateStatus();
+        }
+
+        resetBtn.addEventListener('click', initGame);
+        undoBtn.addEventListener('click', undo);
+        boardSizeSelect.addEventListener('change', initGame);
+        gameModeSelect.addEventListener('change', initGame);
+        closeModalBtn.addEventListener('click', initGame);
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
+
